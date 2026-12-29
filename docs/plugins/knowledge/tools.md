@@ -147,7 +147,11 @@ pump is running” against “The pump is not running.” The refusal names the 
 resubmit the supported claims.
 
 For a workspace file, pass `attribution: { filePath, start_line, end_line }`, and
-optionally `sha256` to pin a version. For a file already saved in Knowledge, use
+optionally `sha256` to pin a version. Knowledge checks the quote against those
+lines and keeps only the quote as evidence, not the rest of the line or a copy of
+the file. To keep the whole file, attach it with `knowledge_attach_file` or ingest
+it.
+For a file already saved in Knowledge, use
 `{ source: evidence.source, start_line, end_line }`.
 
 To retry a save, pass the original `requestId` and identical input. To check

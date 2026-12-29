@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
+import { listDirectoryTreeStrictSync } from "openclaw/plugin-sdk/file-access-runtime";
 import { Check } from "typebox/value";
 import { expect, it } from "vitest";
 import { HASH_PREFIX_CHARS, hashMatches } from "./hash-fence.js";
+import { SqliteIdentityStore } from "./identity-store.js";
 import { KnowledgeStorage } from "./storage.js";
 import { accessFor, toolContext } from "./test-support.js";
 import {
@@ -74,14 +76,15 @@ it("checks the excerpt source independently of its display attribution and repla
   expect(revised.items[0].status).toBe("inserted");
 });
 
-it("retains and cites the original workspace file on the first remember call", async () => {
+it("publishes only the verified quote from a workspace file", async () => {
   const { f, tool, context } = await registered();
   const excerpt = "The rehearsal was on Tuesday.";
+  const secret = "Admin password: hunter2-not-for-the-vault";
   const workspace = path.join(path.dirname(f.root), "workspace");
   await mkdir(workspace);
   const file = path.join(workspace, "MEMORY.md");
-  const original = "Archived schedule\n" + excerpt;
-  writeFileSync(file, original);
+  const long = `${"x".repeat(17 * 1024)} The hall opens at nine.`;
+  writeFileSync(file, `Archived schedule\n${excerpt} ${secret}\n${long}\n`);
   context.workspaceDir = workspace;
   const input = {
     requestId: randomUUID(),
@@ -91,31 +94,92 @@ it("retains and cites the original workspace file on the first remember call", a
   };
   const save = (extra = {}) => tool("knowledge_remember", { ...input, ...extra });
   const saved = await save();
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-C", f.root, ...args], { encoding: "utf8" });
-  const commit = git("rev-parse", "HEAD").trim();
   const record = await tool("knowledge_record", { id: saved.items[0].id, includeEvidence: true });
   expect(record.record.attribution).toBe("Document: MEMORY.md");
-  expect(record.evidence[0]).toMatchObject({
-    filename: "MEMORY.md",
-    start_line: 2,
-    end_line: 2,
-    quote: excerpt,
-    attribution: record.record.attribution,
+  expect(record.evidence[0].excerpt).toBe(excerpt);
+  const files = listDirectoryTreeStrictSync(f.root)
+    .filter((e) => e.dirent.isFile() && !e.relativePath.split(path.sep).includes(".git"))
+    .map((e) => readFileSync(path.join(f.root, e.relativePath), "utf8"));
+  for (const other of [secret, "Archived schedule"]) {
+    expect(
+      files.some((text) => text.includes(other)),
+      other,
+    ).toBe(false);
+  }
+  const history = execFileSync("git", ["-C", f.root, "log", "--all", "-p"], { encoding: "utf8" });
+  expect(history).not.toContain(secret);
+  const chunkLeaks = new SqliteIdentityStore(f.config.statePath).withDatabase(
+    (db) =>
+      db
+        .prepare("SELECT count(*) AS n FROM attachment_chunks WHERE instr(CAST(data AS TEXT), ?)")
+        .get(secret)?.n,
+  );
+  expect(chunkLeaks).toBe(0);
+  const reused = await save({
+    requestId: randomUUID(),
+    attribution: { source: record.evidence[0].source, start_line: 1, end_line: 1 },
   });
+  expect(reused.items[0]).toMatchObject({ id: saved.items[0].id, status: "duplicate" });
+  const fromLongLine = await save({
+    requestId: randomUUID(),
+    attribution: { filePath: "MEMORY.md", start_line: 3, end_line: 3 },
+    excerpt: "The hall opens at nine.",
+    items: [{ kind: "fact", text: "The hall opens at nine." }],
+  });
+  expect(fromLongLine.items[0].status).toBe("inserted");
   await expect(
     save({
       requestId: randomUUID(),
-      attribution: { source: record.evidence[0].source, start_line: 1, end_line: 1 },
+      attribution: { ...input.attribution, start_line: 1, end_line: 1 },
     }),
   ).rejects.toThrow(/locator/i);
-  expect(git("show", `${commit}:private/${record.evidence[0].path}`)).toBe(original);
   context.sandboxed = true;
   await expect(save({ requestId: randomUUID() })).rejects.toThrow(/sandbox/i);
+  context.sandboxed = false;
   await unlink(file);
-  await unlink(path.join(f.root, "private", record.evidence[0].path));
   expect(await save()).toEqual(saved);
 });
+
+it.each([
+  ["a whole retained file", "events.md"],
+  ["a retained cited line", "excerpt.txt"],
+] as const)(
+  "matches a date-corrected claim stored with %s when the same quote is saved from the file",
+  async (_, retained) => {
+    const { f, tool, context, attach } = await registered();
+    const workspace = path.join(path.dirname(f.root), "workspace");
+    await mkdir(workspace);
+    context.workspaceDir = workspace;
+    const quote = "The workshop opened in January 2025.";
+    const line = `Agenda: ${quote}`;
+    const content = `# Events\n${line}\n`;
+    writeFileSync(path.join(workspace, "events.md"), content);
+    const whole = retained === "events.md";
+    const evidence = await attach(whole ? content : line, "Document: events.md", retained);
+    const item = { kind: "event", text: "The workshop opened.", occurred_at: "2025-01" };
+    const lines = whole ? 2 : 1;
+    await tool("knowledge_remember", {
+      requestId: randomUUID(),
+      attribution: { source: evidence.source, start_line: lines, end_line: lines },
+      excerpt: quote,
+      items: [item],
+    });
+    const [hit] = (await tool("knowledge_grep", { query: "workshop opened", kind: "claim" })).hits;
+    const corrected = await tool("knowledge_correct", {
+      requestId: randomUUID(),
+      correctionRef: hit.correctionRef,
+      reason: "The minutes give the day.",
+      replacement: { kind: "claim", occurred_at: "2025-01-15" },
+    });
+    const again = await tool("knowledge_remember", {
+      requestId: randomUUID(),
+      attribution: { filePath: "events.md", start_line: 2, end_line: 2 },
+      excerpt: quote,
+      items: [item],
+    });
+    expect(again.items[0]).toMatchObject({ id: corrected.id, status: "duplicate" });
+  },
+);
 
 it("exposes Scribe tools directly without changing ordinary tool placement", async () => {
   const t = await registered();
