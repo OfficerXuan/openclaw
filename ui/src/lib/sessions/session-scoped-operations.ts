@@ -220,6 +220,7 @@ export function createSessionScopedOperations(host: SessionScopedOperationsHost)
       if (!client || disposed) {
         throw new Error("Session message subscription requires an active Gateway connection");
       }
+      const replaced = "Session message subscription completed on a replaced Gateway connection";
       const dispatch = client.connectSent;
       const isCurrent = () =>
         !disposed &&
@@ -227,14 +228,14 @@ export function createSessionScopedOperations(host: SessionScopedOperationsHost)
           ? host.gateway.snapshot.client === client && client.connectSent === dispatch
           : scope !== null && host.connection.isCurrent(scope));
       if (beforeHello && (!(await dispatch) || !isCurrent())) {
-        throw new Error("Session message subscription completed on a replaced Gateway connection");
+        throw new Error(replaced);
       }
       const normalizedKey = key.trim();
       const agentId = options.agentId?.trim() ? normalizeAgentId(options.agentId) : null;
       const { mode, includeApprovals, includeLiveToolOutput, initialHistory, signal } = options;
       const runtime = subscriptionRuntime ?? (await preloadSessionMessageSubscriptions());
       if (!isCurrent()) {
-        throw new Error("Session message subscription completed on a replaced Gateway connection");
+        throw new Error(replaced);
       }
       const drop = (run: () => Promise<void>, retry = true): Promise<void> =>
         run().catch(async (error: unknown) => {
@@ -271,11 +272,12 @@ export function createSessionScopedOperations(host: SessionScopedOperationsHost)
             initialHistory,
             signal,
             retainFailedCleanup,
+            releaseOnTimeout: drop,
           }));
       ownedSubscriptions.add(subscription);
       if (!isCurrent() || (beforeHello && host.gateway.snapshot.phase !== "connected")) {
         void unsubscribeMessages(subscription).catch(() => undefined);
-        throw new Error("Session message subscription completed on a replaced Gateway connection");
+        throw new Error(replaced);
       }
       return subscription;
     },

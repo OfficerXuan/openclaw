@@ -6,6 +6,7 @@ import { GatewayProtocolRequestTimeoutError as Expiry } from "./protocol-request
 import { DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS } from "./timeouts.js";
 
 export type GatewaySessionMessageRequestClient = {
+  readonly initialHistoryTimeoutMs?: number;
   request<T = unknown>(
     method: string,
     params: Record<string, unknown>,
@@ -124,7 +125,7 @@ export class GatewaySessionMessageSubscriptionCoordinator {
     if (!normalizedKey) {
       throw new Error("Session message subscription requires a session key");
     }
-    const { retainFailedCleanup, ...subscriptionOptions } = options;
+    const { retainFailedCleanup, releaseOnTimeout, ...subscriptionOptions } = options;
     const waiter: PendingSubscription = subscriptionOptions;
     const agentId = waiter.agentId?.trim() || null;
     const scopeAgentId = normalizedAgentScope(agentId);
@@ -200,10 +201,15 @@ export class GatewaySessionMessageSubscriptionCoordinator {
         entry.ready = includeApprovals
           ? this.#startApprovalRequest(entry, waiter, true)
           : this.#requestSubscribe(entry, { waiter });
-        const run = () => this.#release(entry);
-        const clean = (e: unknown) =>
-          e instanceof Expiry && e.requestSent && (options.releaseOnTimeout?.(run) ?? run());
-        void entry.ready.catch<void | false>(waiter.initialHistory && clean).catch(() => {});
+        if (waiter.initialHistory && releaseOnTimeout) {
+          void entry.ready
+            .catch((error: unknown) =>
+              error instanceof Expiry && error.requestSent
+                ? releaseOnTimeout(() => this.#release(entry))
+                : undefined,
+            )
+            .catch(() => {});
+        }
       }
       const result = await this.#acquireCapability(entry, waiter);
       signal?.throwIfAborted();
@@ -505,6 +511,7 @@ export class GatewaySessionMessageSubscriptionCoordinator {
     },
   ) {
     const agentId = entry.key === "global" ? (entry.ownerAgentId ?? entry.agentId) : entry.agentId;
+    const history = subscription?.initialHistory;
     return this.#client.request<
       SessionMessageSubscriptionResponse & {
         agentId?: string | null;
@@ -519,12 +526,14 @@ export class GatewaySessionMessageSubscriptionCoordinator {
         mode: subscription?.mode,
         includeApprovals: subscription?.includeApprovals || undefined,
         includeLiveToolOutput: subscription?.includeLiveToolOutput || undefined,
-        initialHistory: subscription?.initialHistory,
+        initialHistory: history,
       },
-      {
-        timeoutMs: DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS,
-        ...(subscription?.initialHistory ? { initialHistoryResponseWindow: true } : {}),
-      },
+      history
+        ? {
+            timeoutMs: this.#client.initialHistoryTimeoutMs ?? DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS,
+            initialHistoryResponseWindow: true,
+          }
+        : { timeoutMs: DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS },
     );
   }
 

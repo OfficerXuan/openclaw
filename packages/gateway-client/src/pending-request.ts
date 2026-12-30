@@ -351,6 +351,15 @@ export class GatewayPendingRequests {
             if (!isPending()) {
               return;
             }
+            if (typeof mode === "function") {
+              this.#invoke("sent", () =>
+                mode((ms) => {
+                  if (isPending() && deadline !== undefined && this.deadlineNow() < deadline) {
+                    armTimeout(resolveSafeTimeoutDelayMs(ms));
+                  }
+                }),
+              );
+            }
             this.#invoke("sent", () => options?.onSent?.(id));
           } catch (error) {
             failSend(error);

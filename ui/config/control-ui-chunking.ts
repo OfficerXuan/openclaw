@@ -38,6 +38,7 @@ const chatPresentationModules = new Set([
   "src/agents/tool-display-name.ts",
   "ui/src/i18n/locales/en-chat-details.ts",
   "ui/src/i18n/locales/en-file-preview.ts",
+  "ui/src/pages/chat/components/chat-environment-content.tsx",
 ]);
 
 const bootEntryRoutes = new Map(
@@ -158,6 +159,7 @@ export function controlUiStableChunkName(id: string): string | undefined {
       return "template-draft-runtime";
     case "src/shared/dedupe-by-key.ts":
       return "control-ui-boot-shared";
+    case "ui/src/lib/text-diff.ts":
     case "ui/src/pages/chat/components/chat-message-media.ts":
     case "ui/src/pages/chat/components/chat-message-deferred.tsx":
     case "ui/src/pages/chat/components/widget-preview-layout.ts":
@@ -166,6 +168,7 @@ export function controlUiStableChunkName(id: string): string | undefined {
     case "src/shared/weak-owner-map.ts":
     case "src/shared/agent-run-status.ts":
     case "ui/src/app/assistant-media.ts":
+    case "ui/src/lib/image-download.ts":
     case "ui/src/lib/download.ts":
     case "src/shared/html-escape.ts":
     case "src/utils/message-channel-constants.ts":
@@ -174,6 +177,7 @@ export function controlUiStableChunkName(id: string): string | undefined {
     case "ui/src/components/file-kind.ts":
     case "ui/src/lib/shortest-suffix-labels.ts":
     case "ui/src/lib/text-direction.ts":
+    case "ui/src/lib/reactive/application-native.ts":
     case "ui/src/lib/reactive/document-root-attributes.ts":
     case "ui/src/lib/chat/follow-up-mode.ts":
     case "ui/src/lib/sessions/session-archive-reason.ts":
@@ -186,10 +190,12 @@ export function controlUiStableChunkName(id: string): string | undefined {
     case "ui/src/components/session-menu-data.ts":
     case "ui/src/components/session-placement-action.ts":
     case "src/config/required-worker-profile.ts":
+    case "ui/src/app/native-editor-locality.runtime.ts":
     case "ui/src/app/native-gateways.runtime.ts":
     case "ui/src/pages/plugins/icon-loader.ts":
     case "ui/src/components/desktop/desktop-source.ts":
     case "ui/src/components/solid/panel-loading-skeleton.tsx":
+    case "ui/src/components/solid/sanitized-html.tsx":
     case "ui/src/components/solid/checkbox.tsx":
     case "ui/src/lib/session-progress-cards.ts":
     case "ui/src/pages/templates/creator-publication.ts":
@@ -250,8 +256,6 @@ export function controlUiStableChunkName(id: string): string | undefined {
     case "ui/src/components/cloud-profile-icon-data.ts":
     case "ui/src/components/solid/cloud-profile-icon.tsx":
     case "ui/src/lib/platform-label.ts":
-    case "ui/src/lib/config-setting-id.ts":
-    case "src/config/patch-replace-paths.ts":
     case "ui/src/lib/config/mcp-servers.ts":
     case "ui/src/pages/chat/composer-capability-catalog.ts":
       return "route-controls-runtime";
@@ -562,6 +566,8 @@ export function createControlUiCodeSplitting(options: { includeBootGroups?: bool
                 modules.add("ui/src/i18n/locales/en-session-organization-shared.ts");
                 modules.add("ui/src/pages/chat/chat-outbox-retry.ts");
                 modules.add("ui/src/lib/chat/chat-selection-quote.ts");
+                modules.add("ui/src/lib/config-setting-id.ts");
+                modules.add("src/config/patch-replace-paths.ts");
                 modules.add("src/infra/plain-object.ts");
                 modules.add("src/infra/prototype-keys.ts");
               }

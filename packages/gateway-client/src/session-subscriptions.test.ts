@@ -482,6 +482,38 @@ it("subscribes another session before its agent's stalled subscription times out
   expect(failure).toBeInstanceOf(GatewayProtocolRequestTimeoutError);
   expect(request).toHaveBeenCalledTimes(2);
 });
+it.each([false, true])(
+  "only cleans up a timed-out initial history when the owner opts in (%s)",
+  async (owned) => {
+    vi.useFakeTimers();
+    const { client, request } = createStalledRequestClient(
+      "sessions.messages.subscribe",
+      "stalled",
+    );
+    const coordinator = new Coordinator(client);
+    const releaseOnTimeout = vi.fn((run: () => Promise<void>) => run());
+    const opening = coordinator
+      .acquire("stalled", {
+        initialHistory: { limit: 80 },
+        ...(owned ? { releaseOnTimeout } : {}),
+      })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS);
+    await expect(opening).resolves.toMatchObject({
+      code: "CLIENT_TIMEOUT",
+      requestSent: true,
+    });
+    expect(releaseOnTimeout).toHaveBeenCalledTimes(owned ? 1 : 0);
+    expect(request).toHaveBeenCalledTimes(owned ? 2 : 1);
+    if (owned) {
+      expect(request.mock.calls[1]).toMatchObject([
+        "sessions.messages.unsubscribe",
+        { key: "stalled", subscriptionId: request.mock.calls[0][1].subscriptionId },
+        { timeoutMs: DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS },
+      ]);
+    }
+  },
+);
 it("keeps a timed-out final unsubscribe retryable on its original lease", async () => {
   vi.useFakeTimers();
   const { client, request } = createStalledRequestClient("sessions.messages.unsubscribe", "main");

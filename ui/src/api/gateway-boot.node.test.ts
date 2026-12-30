@@ -102,6 +102,41 @@ it("hands off one connection, initial history, and ordered events without loss o
   expect(takeEarlyGatewaySubscription(boot.client, key, { initialHistory })).toBeUndefined();
 });
 
+it("keeps a claimed initial history when a second pane changes the route", async () => {
+  const connection = await handshake();
+  const { socket } = connection;
+  const initial = await acceptHello(connection);
+  expect(boot.adopt(options)).toBe(boot.client);
+  await preloadSessionMessageSubscriptions();
+  const { gateway } = createGatewayHarness(boot.client);
+  const firstPane = createTestSessionCapability(gateway);
+  const secondPane = createTestSessionCapability(gateway);
+  const first = firstPane.subscribeMessages(key, { initialHistory });
+  void first.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  location.href = `${href}-other`;
+  const otherKey = "agent:main:other";
+  const second = secondPane.subscribeMessages(otherKey, { initialHistory });
+  void second.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  const frames = () => socket.sent.map((value) => JSON.parse(value));
+  const subscriptions = frames().filter((frame) => frame.method === "sessions.messages.subscribe");
+  expect(subscriptions).toHaveLength(2);
+  expect(subscriptions[1].params.key).toBe(otherKey);
+  const firstHistory = { ok: true, payload: { messages: ["first"] } };
+  const secondHistory = { ok: true, payload: { messages: ["second"] } };
+  socket.emitMessage(gatewaySuccessFrame(initial.id, { key, initialHistory: firstHistory }));
+  socket.emitMessage(
+    gatewaySuccessFrame(subscriptions[1].id, { key: otherKey, initialHistory: secondHistory }),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(frames().filter((frame) => frame.method === "sessions.messages.unsubscribe")).toEqual([]);
+  await expect(first).resolves.toMatchObject({ key, initialHistory: firstHistory });
+  await expect(second).resolves.toMatchObject({ key: otherKey, initialHistory: secondHistory });
+  expect(socket.lastClose).toBeNull();
+  expect(wsInstances).toHaveLength(1);
+});
+
 it.each(["alone", "peer", "backoff"])(
   "retains an abandoned adopted reader through busy releases (%s)",
   async (mode) => {
